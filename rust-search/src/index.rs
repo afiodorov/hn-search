@@ -227,11 +227,47 @@ pub fn search(
     for t in tail_rows {
         push_bounded(&mut heap, shortlist, hamming(&qcode, tail.code(t)), base.count + t);
     }
+    rerank(base, tail, query, heap.into_iter().map(|(_, idx)| idx), k)
+}
 
+/// The same two stages over an explicit list of logical rows (one author's
+/// comments, from `db::author_rows`) instead of a contiguous range. A list no
+/// longer than the shortlist skips the Hamming stage: every row is reranked.
+/// Rows past the end of the index are ignored.
+pub fn search_rows(
+    base: &Base,
+    tail: &Tail,
+    query: &[f32],
+    shortlist: usize,
+    k: usize,
+    rows: &[usize],
+) -> Vec<(usize, f32)> {
+    let total = base.count + tail.count;
+    let rows = rows.iter().copied().filter(|&i| i < total);
+    if rows.clone().count() <= shortlist {
+        return rerank(base, tail, query, rows, k);
+    }
+    let qcode = quantize(query);
+    let mut heap = BinaryHeap::new();
+    for i in rows {
+        let code = if i < base.count { base.code(i) } else { tail.code(i - base.count) };
+        push_bounded(&mut heap, shortlist, hamming(&qcode, code), i);
+    }
+    rerank(base, tail, query, heap.into_iter().map(|(_, idx)| idx), k)
+}
+
+/// Stage 2: exact cosine distance of `query` to each candidate row, ascending,
+/// top-`k`.
+fn rerank(
+    base: &Base,
+    tail: &Tail,
+    query: &[f32],
+    candidates: impl Iterator<Item = usize>,
+    k: usize,
+) -> Vec<(usize, f32)> {
     let qnorm = norm(query).max(1e-12);
-    let mut scored: Vec<(usize, f32)> = heap
-        .into_iter()
-        .map(|(_, idx)| {
+    let mut scored: Vec<(usize, f32)> = candidates
+        .map(|idx| {
             let bytes = if idx < base.count {
                 base.f16(idx)
             } else {
@@ -286,6 +322,29 @@ mod tests {
         assert_eq!(idx, (95..105).collect::<Vec<_>>());
         assert!(search(&base, &tail, &v, 20, 5, 104..110).iter().all(|(i, _)| (104..110).contains(i)));
         assert!(search(&base, &tail, &v, 20, 5, 30..30).is_empty());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn search_rows_stays_inside_the_listed_rows() {
+        let (dir, base, mut tail) = uniform_store(101);
+        let v: Vec<f32> = (0..DIM).map(|i| (i as f32).sin()).collect();
+        tail.append(&vec![v.clone(); 10], 0, "").unwrap();
+
+        // Fewer rows than the shortlist: all reranked. 500 is past the end.
+        let listed = [3, 50, 104, 500];
+        let mut idx: Vec<usize> =
+            search_rows(&base, &tail, &v, 20, 10, &listed).iter().map(|h| h.0).collect();
+        idx.sort();
+        assert_eq!(idx, vec![3, 50, 104]);
+
+        // More rows than the shortlist: Hamming first, still only listed rows.
+        let listed: Vec<usize> = (0..111).step_by(2).collect();
+        let hits = search_rows(&base, &tail, &v, 20, 5, &listed);
+        assert_eq!(hits.len(), 5);
+        assert!(hits.iter().all(|(i, _)| i % 2 == 0));
+        assert!(search_rows(&base, &tail, &v, 20, 5, &[]).is_empty());
 
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -4,8 +4,9 @@ node.
     guard → seed → agent ⇄ tools → gather_sources → synthesize_answer
 
 The planner LLM decides what to retrieve. It calls semantic_search (optionally
-date-bounded), similar_comments (by HN id/link) and get_comments (full text and
-parent ids) as many times as it finds useful, sees every result before choosing
+date-bounded), author_search (the same, within one user's comments),
+similar_comments (by HN id/link) and get_comments (full text and parent ids) as
+many times as it finds useful, sees every result before choosing
 its next step, and finishes by naming the comments worth citing. That replaces
 the earlier single-shot design, where code decided how results combined: a
 fixed verbatim search fused by rank with whatever the planner asked for, and
@@ -61,6 +62,7 @@ from .state import SearchResult
 from .tools import (
     KeywordStats,
     archive_start,
+    author_search,
     get_comments,
     keyword_stats,
     semantic_search,
@@ -69,7 +71,13 @@ from .tools import (
 
 logger = get_logger(__name__)
 
-_TOOLS = [semantic_search, similar_comments, get_comments, keyword_stats]
+_TOOLS = [
+    semantic_search,
+    author_search,
+    similar_comments,
+    get_comments,
+    keyword_stats,
+]
 _TOOLS_BY_NAME = {t.name: t for t in _TOOLS}
 _DEFAULT_K = 10
 # Rounds of tool calls before the planner must finish. One round is one planner
@@ -101,6 +109,8 @@ Tools:
 meaning to the query, best match first. It ranks by meaning, not date. \
 time_after/time_before (YYYY-MM-DD, inclusive) return the best matches inside \
 that window, however narrow.
+- author_search(author, query, k, time_after, time_before): the same search, \
+but only within the comments of one HN user, given their username.
 - similar_comments(hn_id): comments like a given comment.
 - get_comments(hn_ids): full text of comments by id, with each one's parent_id, \
 for reading a comment in full or walking up a thread.
@@ -117,6 +127,10 @@ Search each side of a comparison, and each part of a compound question, on its o
 time_after/time_before, computed from today's date.
 - For a news.ycombinator.com/item?id=... link or a bare comment id, call \
 similar_comments with that id; the plain search on a pasted link is usually noise.
+- When the question is about what a named HN user said or thinks ("what does \
+pg say about X", "did user tptacek predict Y"), call author_search with their \
+username; the plain search rarely surfaces one person's comments. For how their \
+view changed, search separate date windows in the same round.
 - For "how many", "how often", "how popular over time", "the first mention of X" \
 or "when did people start talking about X", call keyword_stats with the term as \
 commenters would write it (try the common spellings or names, e.g. "chatgpt" and \

@@ -12,7 +12,7 @@ recall numbers, and cost rationale. This file is the operator's cheat-sheet.
   and a planner that calls tools in a loop (max 4 rounds, DeepSeek with thinking
   off — thinking mode rejects multi-turn tool calls via langchain_openai) and picks
   the sources handed to DeepSeek — see `rag/tools.py` for the
-  `semantic_search`/`similar_comments`/`get_comments` tools and
+  `semantic_search`/`author_search`/`similar_comments`/`get_comments` tools and
   `rag/guard.py` for the filter; `rag/translate.py` turns any non-ASCII query
   into English before embedding, since the encoder is English-only), ONNX query
   encoder, Redis cache,
@@ -71,7 +71,11 @@ the tail and are searchable immediately, no rebuild.
 Endpoints (all but `/health` need `Authorization: Bearer`):
 `GET /health`, `POST /search` (accepts optional `time_after`/`time_before` ISO8601
 bounds, which binary-search the time-ordered rows to a contiguous range and scan
-only that, so narrow windows still return `k`), `POST /similar` (`{hn_id, k?}` —
+only that, so narrow windows still return `k`; and an optional `author`, an HN
+username in any letter case, which searches only that user's rows via the
+`idx_author` index in `docs.sqlite` — the service builds it at startup when it
+is missing, a one-off full read of the doc table during which it isn't
+listening; the planner reaches it as the `author_search` tool), `POST /similar` (`{hn_id, k?}` —
 reuses the doc's own stored embedding, excludes itself; 404 if not found),
 `POST /append`, `GET /max_id`, `GET /stats` (read token → `{count, max_id,
 earliest_timestamp, latest_timestamp}`; the web app proxies it at `/api/stats`,

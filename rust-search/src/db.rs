@@ -39,7 +39,41 @@ pub fn open(path: &std::path::Path) -> Result<Connection> {
     // migration step.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hn_id ON doc(hn_id)", [])?;
     ensure_parent_id_column(&conn)?;
+    ensure_author_index(&conn)?;
     Ok(conn)
+}
+
+/// The index behind `/search`'s author filter. NOCASE because HN usernames are
+/// unique regardless of case and people type them loosely. Idempotent, but the
+/// first run on an existing store reads the whole table (minutes on the full
+/// corpus), so it says so.
+fn ensure_author_index(conn: &Connection) -> Result<()> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_author')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        eprintln!("db: building idx_author (one-off, reads the whole doc table)...");
+        let t = std::time::Instant::now();
+        conn.execute("CREATE INDEX idx_author ON doc(author COLLATE NOCASE)", [])?;
+        eprintln!("db: idx_author built in {:.1}s", t.elapsed().as_secs_f32());
+    }
+    Ok(())
+}
+
+/// Logical rows written by `author` (any letter case) inside `rows`, ascending.
+/// The index stores rowids after the author, so the range bound costs nothing.
+pub fn author_rows(conn: &Connection, author: &str, rows: Range<usize>) -> Result<Vec<usize>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT rowid FROM doc WHERE author = ?1 COLLATE NOCASE AND rowid > ?2 AND rowid <= ?3",
+    )?;
+    let out = stmt
+        .query_map(rusqlite::params![author, rows.start as i64, rows.end as i64], |r| {
+            Ok((r.get::<_, i64>(0)? - 1) as usize)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(out)
 }
 
 /// Total committed rows (base + tail).
@@ -251,5 +285,21 @@ mod tests {
         let conn = db_with(&["2023-01-01 10:00:00+00:00", "2023-01-02 10:00:00+00:00"]);
         assert_eq!(time_range(&conn, 4, Some("2023-01-02"), None).unwrap(), 1..4);
         assert_eq!(time_range(&conn, 4, None, Some("2023-01-02 23")).unwrap(), 0..2);
+    }
+
+    #[test]
+    fn author_rows_ignores_case_and_respects_the_row_range() {
+        let conn = db_with(&["2023-01-01", "2023-01-02", "2023-01-03", "2023-01-04"]);
+        ensure_author_index(&conn).unwrap();
+        ensure_author_index(&conn).unwrap(); // idempotent
+        for (rowid, author) in [(1, "pg"), (2, "dang"), (3, "PG"), (4, "pg")] {
+            conn.execute("UPDATE doc SET author = ?2 WHERE rowid = ?1", rusqlite::params![rowid, author])
+                .unwrap();
+        }
+        assert_eq!(author_rows(&conn, "pg", 0..4).unwrap(), vec![0, 2, 3]);
+        assert_eq!(author_rows(&conn, "Pg", 1..3).unwrap(), vec![2]);
+        assert!(author_rows(&conn, "nobody", 0..4).unwrap().is_empty());
+        // A prefix is not a match.
+        assert!(author_rows(&conn, "p", 0..4).unwrap().is_empty());
     }
 }

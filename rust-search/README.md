@@ -26,7 +26,7 @@ the service folds them into the base on rebuild.
 `Authorization: Bearer $HN_SEARCH_TOKEN` required for all but `/health`.
 
 - `GET  /health` → `ok`
-- `POST /search` `{embedding:[f32;768], k?, shortlist?, time_after?, time_before?}` → `[{id, clean_text, author, timestamp, type, distance}]` (asc distance). `time_after`/`time_before` (ISO8601, string-compared) optionally filter by `timestamp`; omitting both is identical to a plain search. Filtering happens after rerank, so the shortlist is over-fetched (5×) internally when either bound is set to leave enough survivors.
+- `POST /search` `{embedding:[f32;768], k?, shortlist?, time_after?, time_before?, author?}` → `[{id, clean_text, author, timestamp, type, distance}]` (asc distance). `time_after`/`time_before` (ISO8601, string-compared) restrict the scan to the contiguous row range inside that window, so a narrow window still returns `k`. `author` (an HN username, any letter case) restricts it to that user's rows, looked up through `idx_author` in `docs.sqlite`; both can be combined. Omitting all three is a plain search.
 - `POST /similar` `{hn_id, k?}` → `[{id, clean_text, author, timestamp, type, distance}]` — looks up `hn_id`, reuses its already-stored embedding as the query (no reembedding), and returns related comments excluding the source itself. 404 if `hn_id` isn't found.
 - `POST /append` `{rows:[{hn_id, clean_text, author, timestamp, type, embedding}]}` → `{appended, skipped, max_id}` (dedup by hn_id)
 - `GET  /max_id` → `{max_id}` (resume point for the daily updater)

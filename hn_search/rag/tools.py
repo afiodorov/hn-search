@@ -49,6 +49,41 @@ def semantic_search(
 
 
 @tool
+def author_search(
+    author: str,
+    query: str,
+    k: int = 10,
+    time_after: str | None = None,
+    time_before: str | None = None,
+) -> list[SearchResult]:
+    """Search one Hacker News user's own comments by semantic similarity to a
+    query: what that person has said about a topic.
+
+    author is the exact HN username (letter case doesn't matter), without a
+    leading @ or a profile URL. Only that user's comments are searched, so the
+    best k of theirs come back even if others wrote far more on the topic; a
+    user with nothing in the archive returns nothing. time_after/time_before
+    (YYYY-MM-DD, inclusive) bound it as in semantic_search.
+
+    Returns up to k results in the same shape as semantic_search.
+    """
+    author = author.strip().lstrip("@")
+    english = to_english(query)
+    embedding = get_model().encode([english or query])[0]
+    rows = search(
+        embedding, k, time_after=time_after, time_before=time_before, author=author
+    )
+    # A service older than the author filter ignores it and answers with
+    # everyone's comments; never pass those off as this user's.
+    results = [
+        r
+        for r in results_to_cache_data(rows_to_results(rows))
+        if r["author"].lower() == author.lower()
+    ]
+    return results
+
+
+@tool
 def similar_comments(hn_id: str, k: int = 10) -> list[SearchResult]:
     """Find Hacker News comments similar to a specific comment, given its numeric
     id (e.g. from a news.ycombinator.com/item?id=... link the user pasted, or a

@@ -4,7 +4,7 @@
 //! Endpoints (all but /health require `Authorization: Bearer $HN_SEARCH_TOKEN` when
 //! the token env is set):
 //!   GET  /health  -> "ok"
-//!   POST /search  {embedding:[f32;768], k?, shortlist?, time_after?, time_before?} -> [SearchHit]
+//!   POST /search  {embedding:[f32;768], k?, shortlist?, time_after?, time_before?, author?} -> [SearchHit]
 //!   POST /similar {hn_id, k?} -> [SearchHit]  (reuses the doc's own stored vector)
 //!   POST /docs    {hn_ids:[...]} -> [DocHit]  (batch text/metadata lookup, e.g. resolving parent_ids)
 //!   POST /append  {rows:[{hn_id, clean_text, author, timestamp, type, embedding, parent_id?}]}
@@ -59,6 +59,10 @@ struct SearchReq {
     /// index, so a narrow window still returns `k` in-window results.
     time_after: Option<String>,
     time_before: Option<String>,
+    /// Only this HN user's comments (any letter case, exact name). The search
+    /// then runs over that author's rows alone (`db::author_rows`), so the best
+    /// `k` of theirs come back however far they sit from the global top.
+    author: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -228,19 +232,30 @@ async fn search(
     let shortlist = req.shortlist.unwrap_or(state.shortlist).max(k);
     let time_after = req.time_after.clone();
     let time_before = req.time_before.clone();
+    let author = req.author.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(String::from);
 
     let hits = tokio::task::spawn_blocking(move || -> Result<Vec<SearchHit>, String> {
         // Same lock order as /append (tail, then db), so no deadlock.
         let tail = state.tail.read().unwrap();
         let total = state.base.count + tail.count;
+        let conn = state.db.lock().unwrap();
         let rows = if time_after.is_some() || time_before.is_some() {
-            let conn = state.db.lock().unwrap();
             db::time_range(&conn, total, time_after.as_deref(), time_before.as_deref())
                 .map_err(|e| e.to_string())?
         } else {
             0..total
         };
-        let scored = index::search(&state.base, &tail, &req.embedding, shortlist, k, rows);
+        let scored = match &author {
+            Some(a) => {
+                let theirs = db::author_rows(&conn, a, rows).map_err(|e| e.to_string())?;
+                drop(conn);
+                index::search_rows(&state.base, &tail, &req.embedding, shortlist, k, &theirs)
+            }
+            None => {
+                drop(conn);
+                index::search(&state.base, &tail, &req.embedding, shortlist, k, rows)
+            }
+        };
         drop(tail);
         let conn = state.db.lock().unwrap();
         let mut out = Vec::with_capacity(k);

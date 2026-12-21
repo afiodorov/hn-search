@@ -54,6 +54,11 @@ def _describe_call(call: dict) -> str:
     name = call.get("name")
     if name == "semantic_search":
         return f"searching “{args.get('query', '')}”{_window(args)}"
+    if name == "author_search":
+        return (
+            f"searching {args.get('author', '')}’s comments for "
+            f"“{args.get('query', '')}”{_window(args)}"
+        )
     if name == "similar_comments":
         return f"finding comments like {args.get('hn_id')}"
     if name == "keyword_stats":

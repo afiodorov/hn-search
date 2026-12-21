@@ -249,6 +249,56 @@ def test_several_calls_in_a_round_all_run(monkeypatch):
     assert label == "Searching “rust”; searching “go”; reading 1 comments"
 
 
+def test_an_author_search_is_a_tool_like_any_other(monkeypatch):
+    rig = Rig(
+        monkeypatch,
+        [
+            calls(("author_search", {"author": "pg", "query": "lisp"})),
+            AIMessage(content='{"sources": ["7"], "notes": ""}'),
+        ],
+        results={"what does pg say about lisp": [row("1")], "lisp": [row("7")]},
+    ).run("what does pg say about lisp")
+
+    assert ("author_search", {"author": "pg", "query": "lisp"}) in rig.tool_log
+    assert rig.source_ids == ["7"]
+    [label] = {label for step, _, label in rig.steps if step == "tools"}
+    assert label == "Searching pg’s comments for “lisp”"
+
+
+def test_author_search_sends_the_username_to_the_backend(monkeypatch):
+    from hn_search.rag import tools
+
+    sent = {}
+
+    def search(embedding, k, **kwargs):
+        sent.update(kwargs, k=k)
+        return [
+            ("7", "Lisp is good.", "PG", "2024-01-02T03:04:05", "comment", 0.2),
+            # What a service without the filter would send back.
+            ("8", "Lisp is fine.", "other", "2024-01-02T03:04:05", "comment", 0.1),
+        ]
+
+    class Model:
+        def encode(self, texts):
+            return [[0.0] * 768 for _ in texts]
+
+    monkeypatch.setattr(tools, "search", search)
+    monkeypatch.setattr(tools, "get_model", Model)
+    monkeypatch.setattr(tools, "to_english", lambda q: q)
+
+    out = tools.author_search.invoke(
+        {"author": " @pg ", "query": "lisp", "time_after": "2024-01-01"}
+    )
+
+    assert sent == {
+        "author": "pg",
+        "time_after": "2024-01-01",
+        "time_before": None,
+        "k": 10,
+    }
+    assert [r["id"] for r in out] == ["7"]
+
+
 def test_counts_reach_the_writer_verbatim_and_earliest_matches_are_citable(
     monkeypatch,
 ):
