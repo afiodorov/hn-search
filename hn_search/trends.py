@@ -157,7 +157,7 @@ def chart_image(data: dict[str, Any]) -> bytes:
     legend naming each line. Lines are 2px-equivalent at this scale."""
     from PIL import Image, ImageDraw
 
-    from hn_search.permalinks import ACCENT, BG, MUTED, TEXT, W, H, _font
+    from hn_search.permalinks import ACCENT, BG, MUTED, TEXT, H, W, _font
 
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
