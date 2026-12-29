@@ -41,11 +41,22 @@ REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 # replay path assumes a completed job implies warm pipeline caches.
 RESULT_CACHE_TTL = 43200  # 12 hours
 
+# How long Redis keeps one of our connections open with nothing on it.
+REDIS_IDLE_TIMEOUT = 60  # seconds
+
 # Initialize Redis client
 try:
     redis_client = redis.from_url(REDIS_URL)
     # Test connection
     redis_client.ping()
+    # A pooled connection exchanges TCP keepalives with Redis for as long as it
+    # stays open; Railway counts those as traffic and never puts the app to
+    # sleep. So Redis drops ours a minute after the last command, and redis-py
+    # reconnects on the next one. A Redis that refuses CONFIG still caches.
+    try:
+        redis_client.config_set("timeout", REDIS_IDLE_TIMEOUT)
+    except Exception as e:
+        logger.warning(f"⚠️ Could not set the Redis idle timeout: {e}")
 
     logger.info(f"✅ Redis cache initialized at {sanitize_url(REDIS_URL)}")
 except Exception as e:
