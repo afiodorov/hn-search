@@ -283,3 +283,42 @@ def test_mcp_ask_counts_against_the_hourly_limit(client, monkeypatch):
     result = _call(client, "ask", question="rust vs go?")
     assert result["isError"] is True
     assert "Try again in" in result["content"][0]["text"]
+
+
+def _modern(client, method: str, **params):
+    """A 2026-07-28 request: the version rides in `_meta` and the headers. Only
+    that wire has `subscriptions/listen`."""
+    from mcp.shared.inbound import (
+        CLIENT_CAPABILITIES_META_KEY,
+        MODERN_PROTOCOL_VERSIONS,
+        PROTOCOL_VERSION_META_KEY,
+    )
+
+    version = MODERN_PROTOCOL_VERSIONS[-1]
+    meta = {PROTOCOL_VERSION_META_KEY: version, CLIENT_CAPABILITIES_META_KEY: {}}
+    return client.post(
+        agents.MCP_PATH,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {**params, "_meta": meta},
+        },
+        headers={**MCP_HEADERS, "mcp-protocol-version": version, "mcp-method": method},
+    )
+
+
+def test_mcp_serves_no_listen_stream(client):
+    """A listen stream is pinged every 15 s for as long as a client runs, which
+    keeps Railway from ever sleeping the service. Nothing here changes, so the
+    server neither advertises change notifications nor serves the stream."""
+    r = _modern(client, "tools/list")
+    assert r.status_code == 200, r.text
+    assert len(r.json()["result"]["tools"]) == 6
+
+    r = _modern(client, "subscriptions/listen", notifications={})
+    assert "text/event-stream" not in r.headers.get("content-type", "")
+    assert r.json()["error"]["code"] == -32601
+
+    caps = _modern(client, "server/discover").json()["result"]["capabilities"]
+    assert caps["tools"]["listChanged"] is False

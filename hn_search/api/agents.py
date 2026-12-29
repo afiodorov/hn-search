@@ -180,6 +180,14 @@ server = MCPServer(
     ),
 )
 
+# No `subscriptions/listen`. The tools never change, so there is nothing to
+# announce, but clients that see `listChanged` hold a listen stream open for as
+# long as they run, and the SDK pings it every 15 s. Railway counts those pings
+# as traffic and never puts the service to sleep. Without the handler the server
+# stops advertising `listChanged` and answers a listen with "method not found".
+# The SDK has no switch for this, hence the reach into its handler table.
+server._lowlevel_server._request_handlers.pop("subscriptions/listen", None)
+
 
 def _explain(fn, exc: Exception) -> str:
     """A caller-facing message for a failed call. httpx's own text names the

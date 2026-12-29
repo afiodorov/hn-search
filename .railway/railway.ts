@@ -8,6 +8,8 @@ export default defineRailway(() => {
     source: github("afiodorov/hn-search", { branch: "main", checkSuites: false }),
     build: { buildEnvironment: "V3", builder: "RAILPACK", watchPatterns: ["Dockerfile", "uv.lock", ".python-version", "hn_search/**", "frontend/**"] },
     replicas: { "europe-west4-drams3a": 1 },
+    // Sleep after ~10 idle minutes: the ONNX encoder holds ~600 MB at rest.
+    deploy: { sleepApplication: true },
     domains: ["hn.fiodorov.es"],
   });
 
